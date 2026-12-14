@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自然演繹證明 Natural Deduction Prover</title>
+<style>
+:root{--bg:#0f1220;--card:#1a1e33;--ink:#eef0ff;--mut:#a7abd0;--acc:#7dd3fc;--acc2:#fbbf24;--ok:#34d399;--bad:#fb7185;--line:#2e3357}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#26306b,var(--bg));color:var(--ink);line-height:1.55}
+header,main,footer{max-width:980px;margin:auto;padding:16px}h1{font-size:1.7rem;margin:.2em 0}h2{font-size:1.15rem;margin:.2em 0 .5em;color:var(--acc)}
+.sub{color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+label{display:block;font-size:.9rem;color:var(--mut);margin:.6em 0 .25em}
+input,select,textarea{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:#12152a;color:var(--ink);font-size:1rem;font-family:ui-monospace,monospace}
+button{background:var(--acc);color:#082f49;border:0;border-radius:9px;padding:9px 14px;font-weight:700;cursor:pointer;margin:4px 4px 4px 0;font-size:.95rem}
+button.alt{background:#2a2f52;color:var(--ink);border:1px solid var(--line)}button.warn{background:var(--acc2);color:#451a03}
+button:active{transform:translateY(1px)}.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{background:#2a2f52;border:1px solid var(--line);color:var(--ink);font-weight:400;font-family:ui-monospace,monospace;font-size:.88rem}
+.out{background:#12152a;border:1px solid var(--line);border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace;font-size:.93rem;min-height:2.6em}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.mut{color:var(--mut)}
+.tree{font-family:ui-monospace,monospace;font-size:.92rem;overflow-x:auto}.tree ul{list-style:none;border-left:2px solid var(--line);margin:4px 0 4px 10px;padding-left:16px}
+.tree li{margin:3px 0}.rule{color:var(--acc2);font-size:.82em}
+.goal{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;background:#141834;cursor:pointer}.goal.sel{border-color:var(--acc);box-shadow:0 0 0 2px rgba(125,211,252,.35)}
+table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{border:1px solid var(--line);padding:5px 8px;text-align:center}th{background:#232850}
+canvas{width:100%;height:auto;background:#12152a;border:1px solid var(--line);border-radius:10px}
+footer{color:var(--mut);font-size:.88rem}.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+.sym button{padding:6px 10px;font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+<header>
+<h1>🌳 自然演繹證明</h1>
+<p class="sub">Natural Deduction Prover — 命題邏輯的證明樹建構、規則檢查、元變數合一（unification），以及直覺主義 vs 古典邏輯的真實差異。所有演算法都在你的瀏覽器本機執行。</p>
+</header>
+<main>
+<section class="card">
+<h2>1. 公式與證明搜尋</h2>
+<p class="mut">語法：原子 <code>A B C…</code>、<code>⊥</code>、<code>¬ ∧ ∨ → ↔</code>（也接受 <code>~ &amp; | -&gt; &lt;-&gt;</code> 與括號）。優先序：¬ &gt; ∧ &gt; ∨ &gt; →（右結合）&gt; ↔。</p>
+<div class="row sym" id="syms"></div>
+<label for="formula">目標公式</label>
+<input id="formula" value="¬¬A → A">
+<div class="row" id="presets"></div>
+<div class="row">
+<button id="btnInt">直覺主義搜尋 (LJ)</button>
+<button id="btnCls">古典判定</button>
+<button id="btnTT" class="alt">真值表 / 反例</button>
+</div>
+<div class="out" id="searchOut" aria-live="polite">選一個範例或輸入公式後按搜尋。試試 ¬¬A → A：古典成立、直覺主義不成立。</div>
+<canvas id="treeCanvas" width="920" height="300" aria-label="公式樹圖"></canvas>
+<p class="mut">上圖是目前公式的語法樹。直覺主義搜尋用 Gentzen 的 LJ 序列演算（sequent calculus）做真正的回溯搜尋並以失敗序列記憶化保證終止；古典判定用 Glivenko 定理：命題公式 A 古典有效 ⟺ ¬¬A 直覺主義可證。搜尋只回答「可證 / 不可證」，不產生人類風格的證明樹——證明樹請用下方建構器或範例。</p>
+</section>
+
+<div class="grid">
+<section class="card">
+<h2>2. 證明樹範例與規則檢查</h2>
+<label for="mode">邏輯系統</label>
+<select id="mode"><option value="intuitionistic">直覺主義（無 DNE / LEM）</option><option value="classical">古典（允許 DNE / LEM）</option></select>
+<label for="example">範例證明樹</label>
+<select id="example"></select>
+<div class="tree" id="treeView"></div>
+<div class="out" id="checkOut"></div>
+<p class="mut">檢查器逐節點驗證每條規則的形狀、被消去（discharge）的假設標籤，以及未消去的開放假設。切換到直覺主義模式，¬¬A → A 的證明會因使用 DNE（雙重否定消去）被拒絕——這正是兩個系統的差別。</p>
+</section>
+
+<section class="card">
+<h2>3. 元變數合一 Unification</h2>
+<p class="mut">以 <code>?X ?Y ?A</code> 表示元變數，求最一般合一子（most general unifier），含 occurs check（?X 不能等於含 ?X 的公式）。</p>
+<label for="uniL">左式</label><input id="uniL" value="?X → (?Y ∧ A)">
+<label for="uniR">右式</label><input id="uniR" value="(B ∨ C) → (?Y ∧ ?Z)">
+<button id="btnUni">合一</button>
+<button class="alt" id="btnUniBad">試 occurs check 失敗例</button>
+<div class="out" id="uniOut"></div>
+</section>
+</div>
+
+<section class="card">
+<h2>4. 證明建構器（由目標往回推）</h2>
+<p class="mut">輸入目標開始，點選一個子目標，再按規則把它拆小，直到所有子目標都被假設或投影規則關閉。→E 與 ⊥ 需要輔助公式欄。</p>
+<label for="goalInput">目標</label><input id="goalInput" value="(A ∧ B) → (B ∧ A)">
+<div class="row"><button id="btnStart">開始新證明</button>
+<label style="margin:0"><input type="checkbox" id="builderClassical" style="width:auto"> 古典模式（允許 DNE）</label></div>
+<label for="aux">輔助公式（→E 的前提 A、投影的假設、¬E 的 A）</label><input id="aux" value="A ∧ B">
+<div class="row" id="ruleBtns"></div>
+<div id="goals"></div>
+<div class="out" id="builderOut">尚未開始。</div>
+</section>
+
+<section class="card">
+<h2>直覺主義 vs 古典：差在哪？</h2>
+<p>直覺主義邏輯要求「證明即構造」：證 A ∨ B 必須指出哪一邊成立；證 ¬¬A 只表示「A 不可能不成立」，不給出 A 的構造。所以排中律 A ∨ ¬A、雙重否定消去 ¬¬A → A、Peirce 定律 ((A→B)→A)→A 在直覺主義都不可證（可用上方搜尋驗證），但 ¬(A ∧ ¬A)、(A→B) → (¬B→¬A) 可以。古典邏輯加上 DNE（或 LEM）後這些全部成立，真值表也能判定。誠實標示：本頁只處理命題邏輯（無量詞、無等詞），搜尋對大公式可能很慢，內建步數上限並會明說「未知」而非假裝不可證。</p>
+</section>
+</main>
+<footer>
+<p>免責聲明：本站為非營利教育用途的教學工具，內容僅供學習自然演繹與邏輯基礎，不保證適用於任何正式證明或課程評量；重要結果請以教科書與教師說明為準。</p>
+</footer>
+<script>
+'use strict';
+/* ---------- formula AST & parser ---------- */
+function tokenize(s){const t=[];let i=0;s=String(s);
+ while(i<s.length){const c=s[i];
+  if(/\s/.test(c)){i++;continue;}
+  if(s.startsWith('<->',i)){t.push({k:'iff'});i+=3;continue;}
+  if(s.startsWith('->',i)){t.push({k:'imp'});i+=2;continue;}
+  if(c==='?' ){let j=i+1;while(j<s.length&&/[A-Za-z0-9_]/.test(s[j]))j++;if(j===i+1)throw new Error('? 後需要元變數名');t.push({k:'meta',name:s.slice(i+1,j)});i=j;continue;}
+  if(/[A-Za-z]/.test(c)){let j=i;while(j<s.length&&/[A-Za-z0-9_]/.test(s[j]))j++;const w=s.slice(i,j);
+    if(w==='bot'||w==='False')t.push({k:'bot'});else t.push({k:'atom',name:w});i=j;continue;}
+  const map={'¬':'not','~':'not','!':'not','∧':'and','&':'and','∨':'or','|':'or','→':'imp','↔':'iff','⊥':'bot','(':'lp',')':'rp'};
+  if(map[c]){t.push({k:map[c]});i++;continue;}
+  throw new Error('無法辨識的字元: '+c);}
+ return t;}
+function parseFormula(s){const t=tokenize(s);let p=0;
+ const peek=()=>t[p];
+ function iff(){let l=imp();while(peek()&&peek().k==='iff'){p++;l={t:'iff',a:l,b:imp()};}return l;}
+ function imp(){const l=or();if(peek()&&peek().k==='imp'){p++;return{t:'imp',a:l,b:imp()};}return l;}
+ function or(){let l=and();while(peek()&&peek().k==='or'){p++;l={t:'or',a:l,b:and()};}return l;}
+ function and(){let l=un();while(peek()&&peek().k==='and'){p++;l={t:'and',a:l,b:un()};}return l;}
+ function un(){if(peek()&&peek().k==='not'){p++;return{t:'not',a:un()};}return prim();}
+ function prim(){const x=peek();if(!x)throw new Error('公式不完整');
+  if(x.k==='atom'){p++;return{t:'atom',name:x.name};}
+  if(x.k==='meta'){p++;return{t:'meta',name:x.name};}
+  if(x.k==='bot'){p++;return{t:'bot'};}
+  if(x.k==='lp'){p++;const e=iff();if(!peek()||peek().k!=='rp')throw new Error('缺少 )');p++;return e;}
+  throw new Error('意外的符號');}
+ const f=iff();if(p<t.length)throw new Error('公式尾端有多餘內容');return f;}
+const PREC={iff:1,imp:2,or:3,and:4,not:5};
+function pretty(f,ctx){ctx=ctx||0;let s,pr=9;
+ if(f.t==='atom')s=f.name;else if(f.t==='meta')s='?'+f.name;else if(f.t==='bot')s='⊥';
+ else if(f.t==='not'){pr=5;s='¬'+pretty(f.a,5);}
+ else{pr=PREC[f.t];const sym={and:'∧',or:'∨',imp:'→',iff:'↔'}[f.t];
+   const lp=f.t==='imp'?pr+1:pr, rp=f.t==='imp'?pr:pr+1;
+   s=pretty(f.a,lp)+' '+sym+' '+pretty(f.b,rp);}
+ return pr<ctx?'('+s+')':s;}
+function eqF(a,b){if(a.t!==b.t)return false;
+ if(a.t==='atom'||a.t==='meta')return a.name===b.name;
+ if(a.t==='bot')return true;
+ if(a.t==='not')return eqF(a.a,b.a);
+ return eqF(a.a,b.a)&&eqF(a.b,b.b);}
+function atomsOf(f,set){set=set||new Set();
+ if(f.t==='atom')set.add(f.name);else if(f.t==='not')atomsOf(f.a,set);
+ else if(f.a){atomsOf(f.a,set);atomsOf(f.b,set);}return set;}
+function evalF(f,env){switch(f.t){case 'atom':return !!env[f.name];case 'bot':return false;
+ case 'not':return !evalF(f.a,env);case 'and':return evalF(f.a,env)&&evalF(f.b,env);
+ case 'or':return evalF(f.a,env)||evalF(f.b,env);case 'imp':return !evalF(f.a,env)||evalF(f.b,env);
+ case 'iff':return evalF(f.a,env)===evalF(f.b,env);default:throw new Error('不能求值元變數');}}
+function findCountermodel(f){const atoms=[...atomsOf(f)].sort();
+ if(atoms.length>20)throw new Error('原子太多（>20），真值表不切實際');
+ for(let m=0;m<(1<<atoms.length);m++){const env={};atoms.forEach((a,i)=>env[a]=!!(m>>i&1));
+  if(!evalF(f,env))return env;}
+ return null;}
+/* ---------- unification ---------- */
+function occurs(name,f){if(f.t==='meta')return f.name===name;
+ if(f.t==='not')return occurs(name,f.a);if(f.a)return occurs(name,f.a)||occurs(name,f.b);return false;}
+function applySubst(f,sub){if(f.t==='meta'&&sub[f.name])return applySubst(sub[f.name],sub);
+ if(f.t==='not')return{t:'not',a:applySubst(f.a,sub)};
+ if(f.a)return{t:f.t,a:applySubst(f.a,sub),b:applySubst(f.b,sub)};return f;}
+function unify(a,b){const sub={};
+ function deref(f){while(f.t==='meta'&&sub[f.name])f=sub[f.name];return f;}
+ function go(x,y){x=deref(x);y=deref(y);
+  if(x.t==='meta'&&y.t==='meta'&&x.name===y.name)return true;
+  if(x.t==='meta'){if(occurs(x.name,y))return false;sub[x.name]=y;return true;}
+  if(y.t==='meta'){if(occurs(y.name,x))return false;sub[y.name]=x;return true;}
+  if(x.t!==y.t)return false;
+  if(x.t==='atom')return x.name===y.name;
+  if(x.t==='bot')return true;
+  if(x.t==='not')return go(x.a,y.a);
+  return go(x.a,y.a)&&go(x.b,y.b);}
+ if(!go(a,b))return null;
+ const out={};for(const k in sub)out[k]=applySubst(sub[k],sub);return out;}
+/* ---------- proof tree checker ---------- */
+const F=s=>parseFormula(s);
+function node(rule,formula,children,extra){return Object.assign({rule,formula,children:children||[]},extra||{});}
+function checkProof(root,mode){mode=mode||'intuitionistic';const errors=[];
+ function rec(n,path){let concl;try{concl=typeof n.formula==='string'?F(n.formula):n.formula;}
+  catch(e){errors.push(path+': 公式解析失敗 '+e.message);return{concl:null,open:[]};}
+  const kids=(n.children||[]).map((c,i)=>rec(c,path+'.'+(i+1)));
+  const bad=m=>errors.push(path+' ['+n.rule+' ⊢ '+pretty(concl)+']: '+m);
+  const need=(k)=>{if(kids.length!==k)bad('需要 '+k+' 個前提，實際 '+kids.length);};
+  const is=(f,t)=>f&&f.t===t;
+  let open=[];
+  const union=()=>{const m=new Map();kids.forEach(k=>k.open.forEach(o=>m.set(o.label,o)));return[...m.values()];};
+  const discharge=(list,label,formula)=>list.filter(o=>{if(o.label!==label)return true;
+     if(formula&&!eqF(o.formula,formula))bad('消去的假設 ['+label+'] 是 '+pretty(o.formula)+'，不是 '+pretty(formula));return false;});
+  switch(n.rule){
+   case 'assume':need(0);if(!n.label)bad('假設需要標籤');open=[{label:n.label||'?',formula:concl}];break;
+   case 'impI':need(1);if(!is(concl,'imp'))bad('結論必須是蘊含式');
+     else if(kids[0]&&!eqF(kids[0].concl,concl.b))bad('前提結論應為 '+pretty(concl.b));
+     open=discharge(union(),n.discharge,is(concl,'imp')?concl.a:null);break;
+   case 'impE':need(2);if(kids[0]&&kids[1]){if(!is(kids[0].concl,'imp'))bad('第一前提必須是蘊含式');
+     else{if(!eqF(kids[1].concl,kids[0].concl.a))bad('第二前提應為 '+pretty(kids[0].concl.a));
+          if(!eqF(concl,kids[0].concl.b))bad('結論應為 '+pretty(kids[0].concl.b));}}open=union();break;
+   case 'andI':need(2);if(!is(concl,'and'))bad('結論必須是合取式');
+     else kids.forEach((k,i)=>{if(k&&!eqF(k.concl,i?concl.b:concl.a))bad('前提 '+(i+1)+' 應為 '+pretty(i?concl.b:concl.a));});
+     open=union();break;
+   case 'andE1':case 'andE2':need(1);if(kids[0]){if(!is(kids[0].concl,'and'))bad('前提必須是合取式');
+     else if(!eqF(concl,n.rule==='andE1'?kids[0].concl.a:kids[0].concl.b))bad('結論與投影不符');}open=union();break;
+   case 'orI1':case 'orI2':need(1);if(!is(concl,'or'))bad('結論必須是析取式');
+     else if(kids[0]&&!eqF(kids[0].concl,n.rule==='orI1'?concl.a:concl.b))bad('前提與所選邊不符');open=union();break;
+   case 'orE':need(3);if(kids[0]&&kids[1]&&kids[2]){if(!is(kids[0].concl,'or'))bad('第一前提必須是析取式');
+     else{[1,2].forEach(i=>{if(!eqF(kids[i].concl,concl))bad('分支 '+(i)+' 結論應為 '+pretty(concl));});}}
+     open=union();if(kids[0]&&is(kids[0].concl,'or')){
+       open=open.filter(o=>!(o.label===n.discharge1||o.label===n.discharge2));}break;
+   case 'notI':need(1);if(!is(concl,'not'))bad('結論必須是否定式');
+     else if(kids[0]&&kids[0].concl.t!=='bot')bad('前提結論應為 ⊥');
+     open=discharge(union(),n.discharge,is(concl,'not')?concl.a:null);break;
+   case 'notE':need(2);if(concl.t!=='bot')bad('結論必須是 ⊥');
+     if(kids[0]&&kids[1]){if(!is(kids[0].concl,'not'))bad('第一前提必須是否定式');
+       else if(!eqF(kids[1].concl,kids[0].concl.a))bad('第二前提應為 '+pretty(kids[0].concl.a));}open=union();break;
+   case 'botE':need(1);if(kids[0]&&kids[0].concl.t!=='bot')bad('前提必須是 ⊥');open=union();break;
+   case 'iffI':need(2);if(!is(concl,'iff'))bad('結論必須是等價式');
+     else kids.forEach((k,i)=>{const want=i?{t:'imp',a:concl.b,b:concl.a}:{t:'imp',a:concl.a,b:concl.b};
+       if(k&&!eqF(k.concl,want))bad('前提 '+(i+1)+' 應為 '+pretty(want));});open=union();break;
+   case 'iffE1':case 'iffE2':need(2);if(kids[0]&&kids[1]){if(!is(kids[0].concl,'iff'))bad('第一前提必須是等價式');
+     else{const from=n.rule==='iffE1'?kids[0].concl.a:kids[0].concl.b,to=n.rule==='iffE1'?kids[0].concl.b:kids[0].concl.a;
+       if(!eqF(kids[1].concl,from))bad('第二前提應為 '+pretty(from));
+       if(!eqF(concl,to))bad('結論應為 '+pretty(to));}}open=union();break;
+   case 'dne':need(1);if(mode!=='classical')bad('DNE 是古典規則，直覺主義不允許');
+     if(kids[0]){if(!(is(kids[0].concl,'not')&&is(kids[0].concl.a,'not')))bad('前提必須是 ¬¬A');
+       else if(!eqF(concl,kids[0].concl.a.a))bad('結論應為 '+pretty(kids[0].concl.a.a));}open=union();break;
+   case 'lem':need(0);if(mode!=='classical')bad('LEM 是古典公理，直覺主義不允許');
+     if(!(is(concl,'or')&&is(concl.b,'not')&&eqF(concl.a,concl.b.a)))bad('結論必須形如 A ∨ ¬A');open=[];break;
+   default:bad('未知規則 '+n.rule);open=union();}
+  return{concl,open};}
+ const r=rec(root,'根');
+ return{ok:errors.length===0,errors,conclusion:r.concl?pretty(r.concl):null,
+   open:r.open.map(o=>({label:o.label,formula:pretty(o.formula)}))};}
+/* ---------- intuitionistic search (LJ) ---------- */
+function proveIntuitionistic(formula,maxSteps){const goal=typeof formula==='string'?F(formula):formula;
+ maxSteps=maxSteps||20000;let steps=0;const failed=new Set();
+ const key=(g,c)=>g.map(pretty).sort().join(',')+'⊢'+pretty(c);
+ function add(g,f){return g.some(x=>eqF(x,f))?g:g.concat([f]);}
+ function without(g,f){return g.filter(x=>!eqF(x,f));}
+ function search(gamma,goal,path){if(++steps>maxSteps)throw new Error('步數上限');
+  if(gamma.some(x=>eqF(x,goal)||x.t==='bot'))return true;
+  const k=key(gamma,goal);if(failed.has(k)||path.has(k))return false;
+  path.add(k);let ok=false;
+  const tryAll=fn=>{if(!ok)ok=fn();};
+  /* invertible right rules */
+  if(goal.t==='imp')tryAll(()=>search(add(gamma,goal.a),goal.b,path));
+  else if(goal.t==='and')tryAll(()=>search(gamma,goal.a,path)&&search(gamma,goal.b,path));
+  else if(goal.t==='not')tryAll(()=>search(add(gamma,goal.a),{t:'bot'},path));
+  else if(goal.t==='iff')tryAll(()=>search(gamma,{t:'imp',a:goal.a,b:goal.b},path)&&search(gamma,{t:'imp',a:goal.b,b:goal.a},path));
+  /* left rules on hypotheses */
+  if(!ok)for(const h of gamma){if(ok)break;
+   if(h.t==='and')tryAll(()=>search(add(add(without(gamma,h),h.a),h.b),goal,path));
+   else if(h.t==='or')tryAll(()=>search(add(without(gamma,h),h.a),goal,path)&&search(add(without(gamma,h),h.b),goal,path));
+   else if(h.t==='iff')tryAll(()=>search(add(add(without(gamma,h),{t:'imp',a:h.a,b:h.b}),{t:'imp',a:h.b,b:h.a}),goal,path));
+   else if(h.t==='not')tryAll(()=>search(gamma,h.a,path)); /* ¬L: prove A, then ⊥, then anything */
+   else if(h.t==='imp')tryAll(()=>search(gamma,h.a,path)&&search(add(gamma,h.b),goal,path));}
+  /* choice right rule last */
+  if(!ok&&goal.t==='or')tryAll(()=>search(gamma,goal.a,path)||search(gamma,goal.b,path));
+  path.delete(k);if(!ok)failed.add(k);return ok;}
+ try{const ok=search([],goal,new Set());return{provable:ok,unknown:false,steps};}
+ catch(e){return{provable:false,unknown:true,steps,error:e.message};}}
+function proveClassical(formula){const f=typeof formula==='string'?F(formula):formula;
+ const nn={t:'not',a:{t:'not',a:f}};const r=proveIntuitionistic(nn);
+ return{provable:r.provable,unknown:r.unknown,steps:r.steps,via:'Glivenko: ¬¬('+pretty(f)+')'};}
+/* ---------- examples ---------- */
+const EXAMPLES=[
+ {id:'identity',title:'A → A（直覺主義可證）',tree:node('impI','A → A',[node('assume','A',[],{label:'u'})],{discharge:'u'})},
+ {id:'swap-and',title:'(A ∧ B) → (B ∧ A)',tree:node('impI','(A ∧ B) → (B ∧ A)',[
+   node('andI','B ∧ A',[node('andE2','B',[node('assume','A ∧ B',[],{label:'u'})]),
+                         node('andE1','A',[node('assume','A ∧ B',[],{label:'u'})])])],{discharge:'u'})},
+ {id:'contrapositive',title:'(A → B) → (¬B → ¬A)（直覺主義可證）',tree:
+   node('impI','(A → B) → (¬B → ¬A)',[node('impI','¬B → ¬A',[
+     node('notI','¬A',[node('notE','⊥',[
+       node('assume','¬B',[],{label:'v'}),
+       node('impE','B',[node('assume','A → B',[],{label:'u'}),node('assume','A',[],{label:'w'})])])],
+       {discharge:'w'})],{discharge:'v'})],{discharge:'u'})},
+ {id:'dne',title:'¬¬A → A（需要古典 DNE）',tree:
+   node('impI','¬¬A → A',[node('dne','A',[node('assume','¬¬A',[],{label:'u'})])],{discharge:'u'})},
+ {id:'lem',title:'A ∨ ¬A（需要古典 LEM）',tree:node('lem','A ∨ ¬A',[])},
+ {id:'broken',title:'故意寫錯：(A ∧ B) → A 用錯投影',tree:
+   node('impI','(A ∧ B) → A',[node('andE2','A',[node('assume','A ∧ B',[],{label:'u'})])],{discharge:'u'})}
+];
+const PRESETS=['A → A','¬¬A → A','A ∨ ¬A','((A → B) → A) → A','(A → B) → (¬B → ¬A)','(¬B → ¬A) → (A → B)','¬(A ∧ ¬A)','A → (B → A)','(A ∧ (B ∨ C)) → ((A ∧ B) ∨ (A ∧ C))','(A → B) ∨ (B → A)'];
+/* ---------- builder ---------- */
+function createBuilder(goalStr,classical){return{goals:[{context:[],goal:pretty(F(goalStr))}],
+  classical:!!classical,log:['目標：'+pretty(F(goalStr))],done:false,error:null};}
+function applyRule(state,idx,rule,auxStr){const st=JSON.parse(JSON.stringify(state));st.error=null;
+ const g=st.goals[idx];if(!g){st.error='沒有這個子目標';return st;}
+ const goal=F(g.goal),ctx=g.context;
+ const replace=newGoals=>{st.goals.splice(idx,1,...newGoals);
+   st.log.push(rule+' ⊢ '+g.goal+(newGoals.length?' ⇒ '+newGoals.map(x=>x.goal).join(' ; '):' ✓ 關閉'));
+   st.done=st.goals.length===0;return st;};
+ const sub=(context,goalF)=>({context,goal:pretty(goalF)});
+ try{switch(rule){
+  case 'assume':if(ctx.includes(g.goal))return replace([]);st.error='目標不在假設中：'+ctx.join(', ');return st;
+  case 'impI':if(goal.t!=='imp')break;return replace([sub([...new Set(ctx.concat(pretty(goal.a)))],goal.b)]);
+  case 'andI':if(goal.t!=='and')break;return replace([sub(ctx,goal.a),sub(ctx,goal.b)]);
+  case 'orI1':if(goal.t!=='or')break;return replace([sub(ctx,goal.a)]);
+  case 'orI2':if(goal.t!=='or')break;return replace([sub(ctx,goal.b)]);
+  case 'notI':if(goal.t!=='not')break;return replace([sub([...new Set(ctx.concat(pretty(goal.a)))],{t:'bot'})]);
+  case 'botE':if(goal.t==='bot')break;return replace([sub(ctx,{t:'bot'})]);
+  case 'impE':{const a=F(auxStr);return replace([sub(ctx,{t:'imp',a,b:goal}),sub(ctx,a)]);}
+  case 'notE':{if(goal.t!=='bot')break;const a=F(auxStr);
+    return replace([sub(ctx,{t:'not',a}),sub(ctx,a)]);}
+  case 'proj1':case 'proj2':{const h=F(auxStr);
+    if(!ctx.includes(pretty(h))){st.error='輔助假設不在上下文中';return st;}
+    if(h.t!=='and'){st.error='輔助假設不是合取式';return st;}
+    if(eqF(rule==='proj1'?h.a:h.b,goal))return replace([]);
+    st.error='投影結果不是目標';return st;}
+  case 'dne':if(!st.classical){st.error='DNE 需要古典模式';return st;}
+    return replace([sub(ctx,{t:'not',a:{t:'not',a:goal}})]);
+  default:st.error='未知規則 '+rule;return st;}
+ }catch(e){st.error=e.message;return st;}
+ st.error='規則 '+rule+' 不適用於目標 '+g.goal;return st;}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+function drawTree(f){const cv=$('treeCanvas');if(!cv||!cv.getContext)return;const ctx=cv.getContext('2d');if(!ctx)return;
+ ctx.clearRect(0,0,cv.width,cv.height);ctx.font='15px ui-monospace,monospace';ctx.textAlign='center';
+ function layout(n){if(!n.a)return{w:Math.max(46,pretty(n).length*11),n,kids:[]};
+   const kids=n.t==='not'?[layout(n.a)]:[layout(n.a),layout(n.b)];
+   return{w:Math.max(46,kids.reduce((s,k)=>s+k.w,0)+18),n,kids};}
+ const root=layout(f);const scale=Math.min(1,(cv.width-30)/root.w);
+ function draw(L,x,y){const label=L.n.t==='atom'?L.n.name:L.n.t==='meta'?'?'+L.n.name:L.n.t==='bot'?'⊥':
+    {not:'¬',and:'∧',or:'∨',imp:'→',iff:'↔'}[L.n.t];
+  ctx.fillStyle='#232850';ctx.strokeStyle='#7dd3fc';
+  ctx.beginPath();ctx.arc(x,y,17,0,7);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#eef0ff';ctx.fillText(label,x,y+5);
+  let cx=x-L.w*scale/2;
+  for(const k of L.kids){const kx=cx+k.w*scale/2;ctx.strokeStyle='#2e3357';
+    ctx.beginPath();ctx.moveTo(x,y+17);ctx.lineTo(kx,y+58);ctx.stroke();draw(k,kx,y+75);cx+=k.w*scale;}}
+ draw(root,cv.width/2,36);}
+function currentFormula(){return F($('formula').value);}
+function showSearch(html){$('searchOut').innerHTML=html;}
+function guard(fn){try{fn();}catch(e){showSearch('<span class="bad">錯誤：'+e.message+'</span>');}}
+$('btnInt').onclick=()=>guard(()=>{const f=currentFormula();drawTree(f);const r=proveIntuitionistic(f);
+ showSearch(r.unknown?'<span class="bad">未知</span>：搜尋超過步數上限（'+r.steps+' 步），不能斷定不可證。'
+  :r.provable?'<span class="ok">直覺主義可證 ✓</span> '+pretty(f)+'（LJ 搜尋 '+r.steps+' 步）'
+  :'<span class="bad">直覺主義不可證 ✗</span> '+pretty(f)+'（LJ 搜尋窮盡 '+r.steps+' 步；試試古典判定）');});
+$('btnCls').onclick=()=>guard(()=>{const f=currentFormula();drawTree(f);const r=proveClassical(f);
+ const cm=findCountermodel(f);
+ showSearch(r.unknown?'<span class="bad">未知</span>：搜尋超過步數上限。'
+  :r.provable?'<span class="ok">古典有效 ✓</span> '+pretty(f)+'（經 Glivenko：¬¬ 形式直覺主義可證，'+r.steps+' 步）'
+  :'<span class="bad">古典無效 ✗</span> '+pretty(f)+(cm?'，反例賦值：'+Object.entries(cm).map(([k,v])=>k+'='+(v?'真':'假')).join(', '):''));});
+$('btnTT').onclick=()=>guard(()=>{const f=currentFormula();drawTree(f);const atoms=[...atomsOf(f)].sort();
+ if(atoms.length>6){showSearch('原子超過 6 個，真值表太長；請改用古典判定。');return;}
+ let rows='';for(let m=0;m<(1<<atoms.length);m++){const env={};atoms.forEach((a,i)=>env[a]=!!(m>>i&1));
+   rows+='<tr>'+atoms.map(a=>'<td>'+(env[a]?'真':'假')+'</td>').join('')+'<td>'+(evalF(f,env)?'真':'假')+'</td></tr>';}
+ showSearch(pretty(f)+'\n<table><tr>'+atoms.map(a=>'<th>'+a+'</th>').join('')+'<th>公式</th></tr>'+rows+'</table>');});
+PRESETS.forEach(p=>{const b=document.createElement('button');b.className='chip';b.textContent=p;
+ b.onclick=()=>{$('formula').value=p;guard(()=>drawTree(currentFormula()));};$('presets').appendChild(b);});
+['¬','∧','∨','→','↔','⊥','(',')'].forEach(s=>{const b=document.createElement('button');b.className='alt';b.textContent=s;
+ b.onclick=()=>{$('formula').value+=s;$('formula').focus();};$('syms').appendChild(b);});
+function renderTree(n){const li=document.createElement('li');
+ li.innerHTML='<span class="rule">'+n.rule+'</span> ⊢ <b>'+pretty(F(n.formula))+'</b>'+
+   (n.label?' <span class="mut">['+n.label+']</span>':'')+
+   (n.discharge?' <span class="mut">消去 ['+n.discharge+']</span>':'');
+ if(n.children&&n.children.length){const ul=document.createElement('ul');
+   n.children.forEach(c=>ul.appendChild(renderTree(c)));li.appendChild(ul);}return li;}
+function renderExample(){const ex=EXAMPLES.find(e=>e.id===$('example').value)||EXAMPLES[0];
+ $('treeView').innerHTML='';const ul=document.createElement('ul');ul.appendChild(renderTree(ex.tree));
+ $('treeView').appendChild(ul);
+ const r=checkProof(ex.tree,$('mode').value);
+ $('checkOut').innerHTML=r.ok?'<span class="ok">檢查通過 ✓</span> 結論 '+r.conclusion+
+   '；開放假設：'+(r.open.length?r.open.map(o=>'['+o.label+'] '+o.formula).join(', '):'無（完整證明）')
+  :'<span class="bad">檢查失敗 ✗</span>\n'+r.errors.join('\n');}
+EXAMPLES.forEach(e=>{const o=document.createElement('option');o.value=e.id;o.textContent=e.title;$('example').appendChild(o);});
+$('example').onchange=renderExample;$('mode').onchange=renderExample;renderExample();
+$('btnUni').onclick=()=>{try{const a=F($('uniL').value),b=F($('uniR').value);const s=unify(a,b);
+ $('uniOut').innerHTML=s?'<span class="ok">合一成功 ✓</span>\n'+
+   (Object.keys(s).length?Object.entries(s).map(([k,v])=>'?'+k+' ↦ '+pretty(v)).join('\n'):'（已相同，無需代換）')+
+   '\n代入後：'+pretty(applySubst(a,s))
+  :'<span class="bad">合一失敗 ✗</span>：兩式結構衝突或 occurs check 不通過。';}
+ catch(e){$('uniOut').textContent='錯誤：'+e.message;}};
+$('btnUniBad').onclick=()=>{$('uniL').value='?X';$('uniR').value='?X → A';$('btnUni').click();};
+let builder=null,selected=0;
+const RULES=[['assume','假設'],['impI','→I'],['andI','∧I'],['orI1','∨I₁'],['orI2','∨I₂'],['notI','¬I'],
+ ['botE','⊥E'],['impE','→E（輔助）'],['notE','¬E（輔助）'],['proj1','∧E₁（輔助）'],['proj2','∧E₂（輔助）'],['dne','DNE']];
+function renderBuilder(){const box=$('goals');box.innerHTML='';
+ if(!builder){$('builderOut').textContent='尚未開始。';return;}
+ builder.goals.forEach((g,i)=>{const d=document.createElement('div');
+   d.className='goal'+(i===selected?' sel':'');
+   d.innerHTML='<b>子目標 '+(i+1)+'</b>　'+(g.context.length?g.context.join(', ')+' ':'')+'⊢ <b>'+g.goal+'</b>';
+   d.onclick=()=>{selected=i;renderBuilder();};box.appendChild(d);});
+ $('builderOut').innerHTML=(builder.error?'<span class="bad">'+builder.error+'</span>\n':'')+
+   builder.log.join('\n')+(builder.done?'\n<span class="ok">證明完成 ✓ 所有子目標已關閉。</span>':'');}
+RULES.forEach(([r,label])=>{const b=document.createElement('button');b.className='alt';b.textContent=label;
+ b.onclick=()=>{if(!builder)return;builder=applyRule(builder,selected,r,$('aux').value);
+   if(selected>=builder.goals.length)selected=Math.max(0,builder.goals.length-1);renderBuilder();};
+ $('ruleBtns').appendChild(b);});
+$('btnStart').onclick=()=>{try{builder=createBuilder($('goalInput').value,$('builderClassical').checked);
+ selected=0;renderBuilder();}catch(e){$('builderOut').textContent='錯誤：'+e.message;}};
+guard(()=>drawTree(currentFormula()));
+window.__app={parseFormula,pretty,eqF,atomsOf,evalF,findCountermodel,unify,applySubst,occurs,
+ checkProof,proveIntuitionistic,proveClassical,createBuilder,applyRule,EXAMPLES,PRESETS,node};
+</script>
+</body>
+</html>
